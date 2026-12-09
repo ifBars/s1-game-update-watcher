@@ -126,6 +126,13 @@ class ConfigTests(unittest.TestCase):
         for name, branch in CONFIG['branches'].items():
             self.assertRegex(branch['baseline'], r'^[0-9a-f]{40}$', name)
 
+    def test_config_must_name_its_project_and_markers(self):
+        # Without an explicit marker prefix the watcher could not find its existing issues.
+        for key in ('project', 'marker_prefix'):
+            with self.assertRaises(SystemExit):
+                watch.configure({k: v for k, v in CONFIG.items() if k != key})
+        self.assertEqual(CONFIG['marker_prefix'], watch.MARKER_PREFIX)
+
     def test_root_and_config_come_from_the_environment(self):
         with tempfile.TemporaryDirectory() as root,                 patch.dict(os.environ, {'WATCH_ROOT': root, 'WATCH_CONFIG': 'ci/watch.json'}):
             fresh = importlib.util.module_from_spec(spec)

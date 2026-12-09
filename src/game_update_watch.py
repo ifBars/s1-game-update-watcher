@@ -90,8 +90,13 @@ def severity_help(severity):
 def configure(config):
     """Apply the project name and marker prefixes of a watcher config."""
     global PROJECT, MARKER_PREFIX, LEGACY_MARKER_PREFIX, OTHER_CHANGES_HINT, NOTES_START, NOTES_END
-    PROJECT = config.get('project', 'the mod')
-    MARKER_PREFIX = config.get('marker_prefix', 'game-update')
+    missing = [key for key in ('project', 'marker_prefix') if not config.get(key)]
+    if missing:
+        # The marker prefix is how existing issues are found again; a silent default
+        # would open duplicates for every tracked version.
+        raise SystemExit(f'Config is missing {", ".join(missing)}')
+    PROJECT = config['project']
+    MARKER_PREFIX = config['marker_prefix']
     LEGACY_MARKER_PREFIX = config.get('legacy_marker_prefix', '')
     OTHER_CHANGES_HINT = config.get(
         'other_changes_hint', f'Scan for new systems {PROJECT} could wrap or must account for.')

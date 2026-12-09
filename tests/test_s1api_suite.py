@@ -120,6 +120,12 @@ def analysis(changes=(('M', DIALOGUE_PATH),), before=DIALOGUE_BEFORE, after=DIAL
                          lambda side, path: sides[side] if path == DIALOGUE_PATH else '')
 
 
+class FixtureTests(unittest.TestCase):
+    def test_markers_match_the_live_s1api_issues(self):
+        # ifBars/S1API#454 carries <!-- s1api-game-update:... -->; changing this duplicates it.
+        self.assertEqual(('S1API', 's1api-game-update'), (watch.PROJECT, watch.MARKER_PREFIX))
+
+
 class DeclarationParsingTests(unittest.TestCase):
     def setUp(self):
         self.types = watch.parse_declarations(DIALOGUE_BEFORE)

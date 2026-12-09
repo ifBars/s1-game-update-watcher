@@ -105,6 +105,12 @@ def type_change(name='ScheduleOne.UI.ConsoleUI', namespace='ScheduleOne.UI', mem
     return watch.TypeChange(name, namespace, CONSOLE_PATH, status, 'h', 'h', list(members))
 
 
+class FixtureTests(unittest.TestCase):
+    def test_markers_match_the_live_s1ds_issues(self):
+        self.assertEqual('s1ds-game-update', watch.MARKER_PREFIX)
+        self.assertEqual('s1ds-archive-watch', watch.LEGACY_MARKER_PREFIX)
+
+
 class DeclarationParsingTests(unittest.TestCase):
     def setUp(self):
         self.types = watch.parse_declarations(CONSOLE_BEFORE)
