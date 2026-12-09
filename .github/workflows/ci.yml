@@ -54,5 +54,9 @@ jobs:
         with:
           config: sample/.github/game-update-watch.json
           dry-run: 'true'
-          branch: alternate
+          branch: alternate-beta
           artifact-name: sample-reports
+      - name: Check that the dry run produced a report
+        run: |
+          ls -la "$RUNNER_TEMP/game-update-reports"
+          test -n "$(ls -A "$RUNNER_TEMP/game-update-reports")"
