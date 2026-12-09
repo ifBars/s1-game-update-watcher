@@ -1,0 +1,59 @@
+name: Track Game Updates
+
+# Copy to .github/workflows/game-update-watch.yml in your mod repository, next to
+# .github/game-update-watch.json. One issue per Schedule I version (for example 0.4.8);
+# later builds of that version update the issue and add a comment.
+# Setup and options: https://github.com/ifBars/s1-game-update-watcher
+
+on:
+  schedule:
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Report without creating, updating or commenting on issues'
+        type: boolean
+        default: true
+      branch:
+        description: 'Only inspect this archive branch (blank for all configured branches)'
+        type: string
+        default: ''
+      from_revision:
+        description: 'Dry runs only: replay from this archive revision, inclusive (requires branch)'
+        type: string
+        default: ''
+      mod_ref:
+        description: 'Dry runs only: analyse this branch of your repo instead of the configured ones'
+        type: string
+        default: ''
+      refresh:
+        description: 'Re-render existing version issues against your current source'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: game-update-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ifBars/s1-game-update-watcher@v1
+        with:
+          dry-run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+          branch: ${{ inputs.branch }}
+          from-revision: ${{ inputs.from_revision }}
+          mod-ref: ${{ inputs.mod_ref }}
+          refresh: ${{ inputs.refresh && 'true' || 'false' }}

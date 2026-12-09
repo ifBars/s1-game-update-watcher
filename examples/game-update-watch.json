@@ -41,11 +41,11 @@
     }
   ],
   "checklist": [
-    "Resolve every 🔴 item in both the Mono and IL2CPP code paths. String-based Harmony targets and reflection names fail at runtime, not at build time.",
+    "Resolve every 🔴 item on each runtime you ship (Mono, IL2CPP or both). String-based Harmony targets and reflection names fail at runtime, not at build time.",
     "Review 🟠 items and record a change or a no-change reason for each in the port notes.",
     "Check that every name-based Harmony target still resolves to exactly one method.",
-    "Build against the {series} game assemblies on both runtimes.",
-    "Test in game on both runtimes, loading a save from the previous game version. Record what you did and did not check.",
+    "Build against the {series} game assemblies for each runtime you ship.",
+    "Test in game on each runtime you ship, loading a save from the previous game version. Record what you did and did not check.",
     "When {series} reaches the default game branch (`alternate`), release the update.",
     "Advance the archive baselines in `.github/game-update-watch.json` once the version is accounted for."
   ]

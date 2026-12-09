@@ -1,0 +1,62 @@
+name: Schedule I game update watcher
+description: Opens one issue per Schedule I version listing the game changes that touch your mod's code.
+author: ifBars
+branding:
+  icon: alert-triangle
+  color: orange
+
+inputs:
+  config:
+    description: Path to the watcher config, relative to the workspace.
+    default: .github/game-update-watch.json
+  dry-run:
+    description: "'true' writes reports only; 'false' creates, updates and comments on issues."
+    default: 'true'
+  branch:
+    description: Only inspect this archive branch (blank for every configured branch).
+    default: ''
+  from-revision:
+    description: Dry runs only. Replay from this archive revision, inclusive (requires branch).
+    default: ''
+  mod-ref:
+    description: Dry runs only. Analyse this branch of the mod instead of the configured ones.
+    default: ''
+  refresh:
+    description: "'true' re-renders existing version issues against the current mod source."
+    default: 'false'
+  token:
+    description: Token used for issue and label calls. Needs issues write and pull-requests read.
+    default: ${{ github.token }}
+  artifact-name:
+    description: Name of the uploaded report artifact (blank to skip the upload).
+    default: game-update-reports
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Track game versions against mod usage
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        WATCH_ROOT: ${{ github.workspace }}
+        WATCH_CONFIG: ${{ inputs.config }}
+        WATCH_DRY_RUN: ${{ inputs.dry-run }}
+        WATCH_BRANCH: ${{ inputs.branch }}
+        WATCH_FROM: ${{ inputs.from-revision }}
+        WATCH_MOD_REF: ${{ inputs.mod-ref }}
+        WATCH_REFRESH: ${{ inputs.refresh }}
+        WATCH_REPORT_DIR: ${{ runner.temp }}/game-update-reports
+        WATCHER: ${{ github.action_path }}/src/game_update_watch.py
+      run: python "$WATCHER"
+    - name: Upload full reports
+      if: always() && inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ runner.temp }}/game-update-reports
+        if-no-files-found: ignore
+        retention-days: 90

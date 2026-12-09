@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test the watcher
+        run: python -m unittest discover -s tests -v
+      - name: Check the example config
+        run: python -c "import json; json.load(open('examples/game-update-watch.json', encoding='utf-8'))"
+
+  # Runs the action exactly as a mod repository would, in dry-run mode, against a
+  # throwaway mod so a broken action.yml fails here before callers pick it up.
+  action-dry-run:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Create a sample mod
+        run: |
+          mkdir -p sample/.github sample/Mod
+          cp examples/game-update-watch.json sample/.github/game-update-watch.json
+          cat > sample/Mod/SavePatch.cs <<'EOF'
+          using HarmonyLib;
+          using ScheduleOne.Persistence;
+
+          [HarmonyPatch(typeof(SaveManager), "Save")]
+          static class SavePatch { static void Postfix() { } }
+          EOF
+      - uses: ./
+        with:
+          config: sample/.github/game-update-watch.json
+          dry-run: 'true'
+          branch: alternate
+          artifact-name: sample-reports

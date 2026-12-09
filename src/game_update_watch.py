@@ -1,22 +1,21 @@
 """Track Schedule I game updates as one porting issue per game version.
 
-Adapted from S1DedicatedServers' archive watcher. The watcher replays the
-decompiled-declaration archive (``k073l/s1-codearchiver``) after a checked-in
-baseline, parses the stripped declarations of every changed game file, diffs them
-member by member and cross-references the result with a static index of how
-S1API uses game types: Harmony patch targets, typed reflection lookups,
-``___field`` injections, by-name ``ReflectionUtils`` lookups, ``using`` aliases
-for both ``ScheduleOne`` and ``Il2CppScheduleOne``, and member accesses.
+The watcher replays the decompiled-declaration archive (``k073l/s1-codearchiver``)
+after a checked-in baseline, parses the stripped declarations of every changed game
+file, diffs them member by member and cross-references the result with a static
+index of how the mod uses game types: Harmony patch targets, typed reflection
+lookups, ``___field`` injections, configured by-name reflection helpers, ``using``
+aliases, imports and ``global``/``static`` usings for both ``ScheduleOne`` and
+``Il2CppScheduleOne``, and member accesses.
 
-Unlike the dedicated-server watcher, builds are grouped by game version: every
-``0.4.8fN`` build on every watched archive branch belongs to the single
-``0.4.8`` issue. The issue body is a cumulative report (last build of the
+Builds are grouped by game version: every ``0.4.8fN`` build on every watched
+archive branch belongs to the single ``0.4.8`` issue. The issue body is a cumulative report (last build of the
 previous version to the newest ``0.4.8`` build) and is rewritten when a new build
 arrives; each new build also gets a comment with its own incremental report,
 analysed against the port branch when one exists. Checked checklist items and the
 maintainer notes section survive those rewrites.
 
-The output is triage ("what in S1API probably needs to change"), never a
+The output is triage ("what in the mod probably needs to change"), never a
 compatibility verdict: stripped Mono declarations say nothing about method
 bodies, assets or IL2CPP behaviour, and the usage index is heuristic. Archive
 code is never executed and commit text other than the version is never copied.
@@ -36,8 +35,10 @@ import tempfile
 from urllib.parse import quote
 
 
-ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = ROOT / '.github/game-update-watch.json'
+# The mod repository being watched: the caller's checkout when run as an action, else the
+# current directory. WATCH_CONFIG is relative to it unless absolute.
+ROOT = Path(os.environ.get('WATCH_ROOT') or Path.cwd()).resolve()
+CONFIG_PATH = ROOT / os.environ.get('WATCH_CONFIG', '.github/game-update-watch.json')
 
 # GitHub rejects issue and comment bodies above 65536 characters; leave headroom.
 ISSUE_BODY_LIMIT = 60000
@@ -51,11 +52,11 @@ BUILD = re.compile(r'(\d+\.\d+\.\d+)(?:f(\d+))?')
 REVISION = re.compile(r'[0-9a-f]{7,40}')
 GIT_REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,199}')
 
-# Project-specific names come from the config (see ``configure``); these are S1API's.
-PROJECT = 'S1API'
-MARKER_PREFIX = 's1api-game-update'
+# Project-specific names come from the config (see ``configure``).
+PROJECT = 'the mod'
+MARKER_PREFIX = 'game-update'
 LEGACY_MARKER_PREFIX = ''
-OTHER_CHANGES_HINT = 'Scan for new systems S1API could wrap or must account for.'
+OTHER_CHANGES_HINT = 'Scan for new systems the mod could use or must account for.'
 NOTES_START = f'<!-- {MARKER_PREFIX}-notes:start -->'
 NOTES_END = f'<!-- {MARKER_PREFIX}-notes:end -->'
 DEFAULT_NOTES = ('_Maintainers: text between the notes markers survives automatic updates. '
@@ -89,8 +90,8 @@ def severity_help(severity):
 def configure(config):
     """Apply the project name and marker prefixes of a watcher config."""
     global PROJECT, MARKER_PREFIX, LEGACY_MARKER_PREFIX, OTHER_CHANGES_HINT, NOTES_START, NOTES_END
-    PROJECT = config.get('project', 'S1API')
-    MARKER_PREFIX = config.get('marker_prefix', 's1api-game-update')
+    PROJECT = config.get('project', 'the mod')
+    MARKER_PREFIX = config.get('marker_prefix', 'game-update')
     LEGACY_MARKER_PREFIX = config.get('legacy_marker_prefix', '')
     OTHER_CHANGES_HINT = config.get(
         'other_changes_hint', f'Scan for new systems {PROJECT} could wrap or must account for.')
@@ -467,9 +468,21 @@ class _ModFile:
         self._prefix = prefix
         game = rf'(?:global::)?(?:{re.escape(prefix)})?({re.escape(namespace)}(?:\.\w+)*)'
         self.aliases = {}
-        for alias, target in re.findall(rf'(?m)^\s*using\s+(\w+)\s*=\s*{game}\s*;', text):
+        # ``global using`` lines apply to every file; ModIndex shares them after parsing.
+        self.global_aliases = {}
+        for scope, alias, target in re.findall(
+                rf'(?m)^\s*(global\s+)?using\s+(\w+)\s*=\s*{game}\s*;', text):
             self.aliases.setdefault(alias, set()).add(target)
-        self.imports = set(re.findall(rf'(?m)^\s*using\s+{game}\s*;', text))
+            if scope:
+                self.global_aliases.setdefault(alias, set()).add(target)
+        self.imports, self.global_imports = set(), set()
+        for scope, imported in re.findall(rf'(?m)^\s*(global\s+)?using\s+{game}\s*;', text):
+            self.imports.add(imported)
+            if scope:
+                self.global_imports.add(imported)
+        # ``using static Ns.Type;`` lets the file use the type's members without a prefix.
+        self.static_types = set(re.findall(
+            rf'(?m)^\s*(?:global\s+)?using\s+static\s+{game}\s*;', text))
         self.qualified = set(re.findall(
             rf'(?<![\w.])(?:global::)?(?:{re.escape(prefix)})?({re.escape(namespace)}(?:\.\w+)+)',
             text))
@@ -569,7 +582,7 @@ class _ModFile:
     def namespace_alias_forms(self, name):
         """``Alias.Type`` spellings of ``name`` through aliases of an enclosing namespace.
 
-        S1API aliases namespaces as well as types, for example
+        Mods alias namespaces as well as types, for example
         ``using S1Persistence = ScheduleOne.Persistence;`` with ``S1Persistence.LoadManager``.
         """
         forms = set()
@@ -623,9 +636,13 @@ class _ModFile:
             tokens.add(change.local_name)
         tokens.update(q for q in self.qualified if q == name)
         tokens.update(self.namespace_alias_forms(name))
+        members = set()
+        if name in self.static_types:
+            # Members of a statically imported type appear as bare identifiers.
+            members.update(self.words)
         # A fully qualified chain such as Ns.Type.Member.Call() names Member directly.
-        members = {q[len(name) + 1:].split('.')[0] for q in self.qualified
-                   if q.startswith(name + '.')}
+        members.update(q[len(name) + 1:].split('.')[0] for q in self.qualified
+                       if q.startswith(name + '.'))
         for token in tokens:
             spellings = [token]
             if token.startswith(self._namespace):
@@ -646,6 +663,16 @@ class ModIndex:
                  ref='', revision=''):
         self.files = [_ModFile(path, source, namespace, prefix, by_name_calls)
                       for path, source in sorted(files.items())]
+        # ``global using`` aliases and imports from any file apply to every file.
+        shared_aliases, shared_imports = {}, set()
+        for mod_file in self.files:
+            for alias, targets in mod_file.global_aliases.items():
+                shared_aliases.setdefault(alias, set()).update(targets)
+            shared_imports.update(mod_file.global_imports)
+        for mod_file in self.files:
+            for alias, targets in shared_aliases.items():
+                mod_file.aliases.setdefault(alias, set()).update(targets)
+            mod_file.imports.update(shared_imports)
         self.ref = ref
         self.revision = revision
 
@@ -1370,6 +1397,10 @@ class ModSources:
                                             self.config['game_namespace'],
                                             self.config.get('il2cpp_prefix', 'Il2Cpp'),
                                             self.config.get('by_name_reflection_calls', ()))
+            if not local.files:
+                raise SystemExit(f'No .cs files under mod_sources {self.config["mod_sources"]} '
+                                 f'in {ROOT}. Check out the mod repository before running the '
+                                 'watcher and point mod_sources at its source folders.')
             local.revision = revision
             self._indexes[ref] = local
         if ref not in self._indexes:
@@ -1644,8 +1675,8 @@ def main():
     legacy = legacy_issues(config, issues)
     results = []
 
-    with tempfile.TemporaryDirectory(prefix='s1api-archive-') as archive, \
-            tempfile.TemporaryDirectory(prefix='s1api-source-') as source:
+    with tempfile.TemporaryDirectory(prefix='game-update-archive-') as archive, \
+            tempfile.TemporaryDirectory(prefix='game-update-source-') as source:
         mods = ModSources(config, repository, source)
         run('git', 'init', '--bare', archive)
         histories, pending = {}, {}

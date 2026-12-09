@@ -1,10 +1,10 @@
 # Schedule I game update watcher
 
-A GitHub Actions workflow that tells you what in your Schedule I mod probably needs fixing when the game updates.
+A GitHub Action that tells you what in your Schedule I mod probably needs fixing when the game updates.
 
 Once a day it checks the decompiled game archive for new builds and diffs every changed game type member by member. Then it matches those changes against how your mod's source uses each type, and keeps **one issue per game version** up to date. When 0.4.8f4, f5 and f6 come out, they all land in the same "Game update 0.4.8" issue as comments instead of four separate issues.
 
-It's the same watcher S1API and S1DedicatedServers use. Here's what the issues look like:
+S1API and S1DedicatedServers both run on this action. Here's what the issues look like:
 
 - S1API: [ifBars/S1API#454](https://github.com/ifBars/S1API/issues/454)
 - S1DedicatedServers: [ifBars/S1DedicatedServers#87](https://github.com/ifBars/S1DedicatedServers/issues/87)
@@ -31,28 +31,41 @@ Findings are sorted by how likely they are to break you:
 
 Each new build also gets a comment with just its own changes. A closed issue only reopens when a new build has 🔴 items, so you can close it once you've shipped the port and it'll stay quiet unless something actually breaks.
 
+## What it picks up
+
+It reads your C# source as text, so it doesn't care how your project is built or which runtimes you target. It understands:
+
+- Harmony patches: `[HarmonyPatch(typeof(X), "Name")]`, `nameof(X.Name)`, argument type lists, and `___field` injections
+- reflection on a known type: `AccessTools.Method/Field/Property(typeof(X), "Name")`, `typeof(X).GetMethod("Name")` and friends
+- direct access like `X.Member`, through plain `using` imports, `using Alias = ...;`, `global using` (in any file) and `using static`
+- both `ScheduleOne.*` and `Il2CppScheduleOne.*` names, including the usual `#if MONO / #else` import blocks
+- fully qualified names, including type names inside strings
+- your own by-name helpers (`SetField(obj, "name")`, `ReadMember(...)` and so on) once you list them in `by_name_reflection_calls`
+
+If your mod only goes through S1API and never touches game types directly, this won't find much. Follow [S1API's game update issues](https://github.com/ifBars/S1API/issues?q=label%3A%22game+update%22) instead, since S1API absorbs those changes for you.
+
 ## Setup
 
-1. Click **Use this template** at the top of this page, or copy the three files under `.github/` into your mod's repo:
-   - `.github/workflows/game-update-watch.yml`
-   - `.github/scripts/game_update_watch.py`
-   - `.github/game-update-watch.json`
+1. Copy two files into your mod's repo:
+   - [`examples/game-update-watch.yml`](examples/game-update-watch.yml) → `.github/workflows/game-update-watch.yml`
+   - [`examples/game-update-watch.json`](examples/game-update-watch.json) → `.github/game-update-watch.json`
 2. Edit `.github/game-update-watch.json`. At minimum set `project`, `marker_prefix` and `mod_sources` (see [Configuration](#configuration)).
-3. If you copied the files instead of using the template, change `ifBars/s1-game-update-watcher` in the workflow's `watch` job to your own repo name, or remove that part of the `if:`. It just stops the template repo from opening issues for itself.
-4. Go to **Actions → Track Game Updates → Run workflow** and run it with **dry run** ticked. That writes nothing. Check the step summary, or download the `game-update-reports` artifact to see the full report.
-5. When the dry run looks right, run it again with dry run unticked, or just wait for the daily schedule.
+3. Go to **Actions → Track Game Updates → Run workflow** and run it with **dry run** ticked. That writes nothing. Check the step summary, or download the `game-update-reports` artifact to see the full report.
+4. When the dry run looks right, run it again with dry run unticked, or just wait for the daily schedule.
+
+The workflow uses `ifBars/s1-game-update-watcher@v1`. The `v1` tag moves with fixes, so you get them without touching your repo. If you'd rather review every change yourself, pin a full commit SHA instead and bump it when you want.
 
 Heads up: the baselines in the config are the last 0.4.7 builds on both archive branches. So the first live run opens a 0.4.8 issue covering every 0.4.8 build so far, which is probably what you want right now. If you only want builds from here on, set each branch's `baseline` to that branch's latest commit in the [archive](https://github.com/k073l/s1-codearchiver) before the first live run.
 
 ## Configuration
 
-Everything project-specific lives in `.github/game-update-watch.json`. The script itself is generic, so you shouldn't need to touch it.
+Everything project-specific lives in `.github/game-update-watch.json`. If you keep it somewhere else, pass its path as the action's `config` input.
 
 | Key | What it does |
 |---|---|
 | `project` | Your mod's name, used in titles and report text. |
 | `marker_prefix` | Prefix for the hidden markers the watcher uses to find its own issues and comments. Make it unique to your project, for example `moredrugs-game-update`. |
-| `mod_sources` | Folders to index, relative to the repo root. `"."` indexes every `.cs` file in the repo (except `bin/` and `obj/`). Narrow it down, for example `["src"]`, if tests or samples cause noise. |
+| `mod_sources` | Folders to index, relative to the repo root. `"."` indexes every `.cs` file in the repo (except `bin/` and `obj/`). Narrow it down, for example `["src"]`, if tests, samples or vendored code cause noise. |
 | `by_name_reflection_calls` | Names of your own helper methods that take a member name as a string, like `TryGetFieldOrProperty(obj, "name")`. The receiver's type can't be known statically, so those names count as uses of every game type that file references. |
 | `branches.<name>.baseline` | Last archive commit already accounted for on that branch. The watcher replays everything after it, so missed runs lose nothing. |
 | `branches.<name>.channel` | `default` marks the live game branch (`alternate`). The first build there adds a "time to release" reminder. Use `beta` for the others. |
@@ -86,11 +99,27 @@ This is triage, not a compatibility check. Take it as a list of places to look f
 - Usage matching is static and heuristic. Lookups built from runtime strings won't be found, and a member name shared by unrelated types can cause some 🟠 noise.
 - It only knows about game types in the `ScheduleOne` namespace, including their `Il2CppScheduleOne` twins.
 
+## Working on the watcher
+
+The whole thing is one Python file with no dependencies, [`src/game_update_watch.py`](src/game_update_watch.py). To run the tests:
+
+```sh
+python -m unittest discover -s tests
+```
+
+The tests include S1API's and S1DedicatedServers' own suites, run against copies of their configs in `tests/fixtures`. A change that breaks either project fails here first. CI also runs the action in dry-run mode against a small sample mod.
+
+To try it on a mod locally, run it from the mod's repo root with the [GitHub CLI](https://cli.github.com) logged in:
+
+```sh
+GH_REPO=you/your-mod WATCH_DRY_RUN=true WATCH_REPORT_DIR=reports python path/to/src/game_update_watch.py
+```
+
 ## Credits
 
 The game archive is [k073l/s1-codearchiver](https://github.com/k073l/s1-codearchiver). This watcher wouldn't exist without it.
 
-`.github/scripts/game_update_watch.py` is kept identical to the copies in [S1API](https://github.com/ifBars/S1API) and [S1DedicatedServers](https://github.com/ifBars/S1DedicatedServers), so fixes land in all three. Issues and PRs are welcome here.
+Issues and PRs are welcome.
 
 ## License
 
