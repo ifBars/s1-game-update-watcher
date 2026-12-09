@@ -1,0 +1,97 @@
+# Schedule I game update watcher
+
+A GitHub Actions workflow that tells you what in your Schedule I mod probably needs fixing when the game updates.
+
+Once a day it checks the decompiled game archive for new builds and diffs every changed game type member by member. Then it matches those changes against how your mod's source uses each type, and keeps **one issue per game version** up to date. When 0.4.8f4, f5 and f6 come out, they all land in the same "Game update 0.4.8" issue as comments instead of four separate issues.
+
+It's the same watcher S1API and S1DedicatedServers use. Here's what the issues look like:
+
+- S1API: [ifBars/S1API#454](https://github.com/ifBars/S1API/issues/454)
+- S1DedicatedServers: [ifBars/S1DedicatedServers#87](https://github.com/ifBars/S1DedicatedServers/issues/87)
+
+No game install, secrets or webhooks needed. It runs on the free GitHub Actions runners with the default `GITHUB_TOKEN`.
+
+## What you get
+
+Each version issue has:
+
+- the whole-version report, from the last build of the previous version to the newest build
+- a table of every build with per-build counts and diff links
+- your port branch and its PR, if you use one
+- focus areas you configure, with their own manual checks
+- a checklist and a "Port notes" section, which both survive the automatic rewrites
+
+Findings are sorted by how likely they are to break you:
+
+| | Meaning |
+|---|---|
+| 🔴 Likely needs changes | A member your mod patches, reflects on or references directly was removed or changed, a new overload makes a name-only Harmony target or reflection lookup ambiguous, or a type you use is gone. |
+| 🟠 Needs review | A type you patch changed somewhere else, or a changed member's name shows up as a string or member access in a file that uses the type. |
+| 🟡 Low risk | A type you reference changed, but not in members you're known to use. |
+
+Each new build also gets a comment with just its own changes. A closed issue only reopens when a new build has 🔴 items, so you can close it once you've shipped the port and it'll stay quiet unless something actually breaks.
+
+## Setup
+
+1. Click **Use this template** at the top of this page, or copy the three files under `.github/` into your mod's repo:
+   - `.github/workflows/game-update-watch.yml`
+   - `.github/scripts/game_update_watch.py`
+   - `.github/game-update-watch.json`
+2. Edit `.github/game-update-watch.json`. At minimum set `project`, `marker_prefix` and `mod_sources` (see [Configuration](#configuration)).
+3. If you copied the files instead of using the template, change `ifBars/s1-game-update-watcher` in the workflow's `watch` job to your own repo name, or remove that part of the `if:`. It just stops the template repo from opening issues for itself.
+4. Go to **Actions → Track Game Updates → Run workflow** and run it with **dry run** ticked. That writes nothing. Check the step summary, or download the `game-update-reports` artifact to see the full report.
+5. When the dry run looks right, run it again with dry run unticked, or just wait for the daily schedule.
+
+Heads up: the baselines in the config are the last 0.4.7 builds on both archive branches. So the first live run opens a 0.4.8 issue covering every 0.4.8 build so far, which is probably what you want right now. If you only want builds from here on, set each branch's `baseline` to that branch's latest commit in the [archive](https://github.com/k073l/s1-codearchiver) before the first live run.
+
+## Configuration
+
+Everything project-specific lives in `.github/game-update-watch.json`. The script itself is generic, so you shouldn't need to touch it.
+
+| Key | What it does |
+|---|---|
+| `project` | Your mod's name, used in titles and report text. |
+| `marker_prefix` | Prefix for the hidden markers the watcher uses to find its own issues and comments. Make it unique to your project, for example `moredrugs-game-update`. |
+| `mod_sources` | Folders to index, relative to the repo root. `"."` indexes every `.cs` file in the repo (except `bin/` and `obj/`). Narrow it down, for example `["src"]`, if tests or samples cause noise. |
+| `by_name_reflection_calls` | Names of your own helper methods that take a member name as a string, like `TryGetFieldOrProperty(obj, "name")`. The receiver's type can't be known statically, so those names count as uses of every game type that file references. |
+| `branches.<name>.baseline` | Last archive commit already accounted for on that branch. The watcher replays everything after it, so missed runs lose nothing. |
+| `branches.<name>.channel` | `default` marks the live game branch (`alternate`). The first build there adds a "time to release" reminder. Use `beta` for the others. |
+| `branches.<name>.mod_ref` | Optional. A branch of your repo to analyse for that archive branch, for example `beta`. Leave it out to analyse the commit the workflow runs on. |
+| `port_branch` | Optional. Your port branch pattern, where `{series}` becomes the version (`game/{series}` → `game/0.4.8`). When that branch exists, it's linked with its PR and per-build comments analyse it instead. |
+| `focus_areas` | Game folders you care about, with notes and manual checks. They show up in the report whenever their files change. Paths support `*`. |
+| `checklist` | The issue's checklist. `{series}` and `{port_branch}` get substituted. |
+| `labels`, `breaking_label` | Labels added to version issues. The breaking label is only added when there are 🔴 items. Labels are created the first time they're needed. |
+| `reopen_on_breaking` | Whether a closed issue reopens for a build with 🔴 items. |
+| `trusted_authors` | Only issues and comments by these accounts count as the watcher's own, so nobody can spoof its markers. Leave it as `github-actions[bot]` unless you run it with another token. |
+| `repository`, `archive_root`, `game_namespace`, `il2cpp_prefix` | Where the archive lives and how game types are named. You shouldn't need to change these. |
+
+Once you've dealt with a version, bump the baselines to its latest builds in a PR. Don't bump them just to make a build you haven't looked at go away. Bumping never duplicates or closes an issue, since the watcher finds issues by their markers.
+
+## Running it manually
+
+Manual runs default to a dry run. The other inputs:
+
+- `branch`: only look at one archive branch.
+- `from_revision` (dry runs only, needs `branch`): replay from an older archive commit as if no issue existed. Handy for testing your config against a past update.
+- `mod_ref` (dry runs only): analyse another branch of your repo, for example to see what's left on your port branch.
+- `refresh`: re-render existing issues against your current source without commenting. New builds wait for the next normal run.
+
+The issue body gets rewritten on every update. Checked checklist items and anything between the port notes markers are kept. Everything else you edit in the body gets replaced, so put discussion in comments. Don't delete the hidden markers at the top either. If the state marker goes missing, the watcher stops with an error instead of reposting every build.
+
+## Limits
+
+This is triage, not a compatibility check. Take it as a list of places to look first.
+
+- The archive is stripped Mono declarations, so it can't see method bodies, assets or IL2CPP-only behaviour. A method whose body changed but whose signature didn't won't show up, and neither will IL2CPP issues like identical-code folding.
+- Usage matching is static and heuristic. Lookups built from runtime strings won't be found, and a member name shared by unrelated types can cause some 🟠 noise.
+- It only knows about game types in the `ScheduleOne` namespace, including their `Il2CppScheduleOne` twins.
+
+## Credits
+
+The game archive is [k073l/s1-codearchiver](https://github.com/k073l/s1-codearchiver). This watcher wouldn't exist without it.
+
+`.github/scripts/game_update_watch.py` is kept identical to the copies in [S1API](https://github.com/ifBars/S1API) and [S1DedicatedServers](https://github.com/ifBars/S1DedicatedServers), so fixes land in all three. Issues and PRs are welcome here.
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,52 @@
+{
+  "project": "MyMod",
+  "marker_prefix": "mymod-game-update",
+  "repository": "k073l/s1-codearchiver",
+  "archive_root": "ScheduleOne-stripped",
+  "game_namespace": "ScheduleOne",
+  "il2cpp_prefix": "Il2Cpp",
+  "branches": {
+    "alternate": {
+      "baseline": "314b7e2f97c134e1abbbfdbc4d8bd2af2e76be6e",
+      "channel": "default"
+    },
+    "alternate-beta": {
+      "baseline": "9011807297d284945b69c98e188da6982428f42c",
+      "channel": "beta"
+    }
+  },
+  "port_branch": "game/{series}",
+  "mod_sources": [
+    "."
+  ],
+  "by_name_reflection_calls": [],
+  "trusted_authors": [
+    "github-actions[bot]"
+  ],
+  "labels": [
+    "game update"
+  ],
+  "breaking_label": "game update: breaking",
+  "reopen_on_breaking": true,
+  "focus_areas": [
+    {
+      "name": "Save and load",
+      "paths": [
+        "ScheduleOne-stripped/Persistence/*"
+      ],
+      "notes": "Save data is read back by name at runtime, so a renamed field or loader can break saves without a compile error.",
+      "checks": [
+        "Load a save made on the previous game version and check that the mod's data comes back."
+      ]
+    }
+  ],
+  "checklist": [
+    "Resolve every 🔴 item in both the Mono and IL2CPP code paths. String-based Harmony targets and reflection names fail at runtime, not at build time.",
+    "Review 🟠 items and record a change or a no-change reason for each in the port notes.",
+    "Check that every name-based Harmony target still resolves to exactly one method.",
+    "Build against the {series} game assemblies on both runtimes.",
+    "Test in game on both runtimes, loading a save from the previous game version. Record what you did and did not check.",
+    "When {series} reaches the default game branch (`alternate`), release the update.",
+    "Advance the archive baselines in `.github/game-update-watch.json` once the version is accounted for."
+  ]
+}
